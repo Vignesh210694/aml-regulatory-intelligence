@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/raw/*.csv
+data/processed/*.joblib
+data/processed/*.parquet
+vector_stores/
+.ipynb_checkpoints/
