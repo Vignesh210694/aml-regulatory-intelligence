@@ -21,3 +21,5 @@ pyarrow
 langchain-community
 langchain-ollama
 langchain-text-splitters
+langgraph
+pydantic
