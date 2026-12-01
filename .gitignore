@@ -7,3 +7,4 @@ data/processed/*.joblib
 data/processed/*.parquet
 vector_stores/
 .ipynb_checkpoints/
+data/vector_stores/ 
