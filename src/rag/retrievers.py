@@ -1,63 +1,67 @@
-from langchain_community.vectorstores import Chroma, FAISS
+from typing import Dict, List
+
+from langchain_chroma import Chroma
+from langchain_community.vectorstores import FAISS
 from langchain_ollama import OllamaEmbeddings
 
-FAISS_INDEX_DIR = "data/vector_stores/faiss_regulatory"
-CHROMA_PERSIST_DIR = "data/vector_stores/chroma_sop"
-EMBED_MODEL = "nomic-embed-text:latest"
+# Must match the exact Ollama embedding model and paths used in src/rag/ingest.py
+EMBEDDING_MODEL_NAME = "nomic-embed-text:latest"
+OLLAMA_BASE_URL = "http://localhost:11434"
+FAISS_REGULATORY_PATH = "data/vector_stores/faiss_regulatory"
+CHROMA_SOP_PATH = "data/vector_stores/chroma_sop"
 
 
-class AMLPolicyRetriever:
-    def __init__(self) -> None:
-        self.embeddings = OllamaEmbeddings(model=EMBED_MODEL)
-        self.faiss_store = FAISS.load_local(
-            FAISS_INDEX_DIR,
-            self.embeddings,
-            allow_dangerous_deserialization=True,
-        )
-        self.chroma_store = Chroma(
-            collection_name="aml_internal_sops",
-            embedding_function=self.embeddings,
-            persist_directory=CHROMA_PERSIST_DIR,
-        )
+def get_embeddings() -> OllamaEmbeddings:
+    return OllamaEmbeddings(
+        model=EMBEDDING_MODEL_NAME,
+        base_url=OLLAMA_BASE_URL,
+    )
 
-    def query_regulations(self, query: str, k: int = 3) -> list[dict]:
-        docs = self.faiss_store.similarity_search(query, k=k)
-        return [
-            {
-                "source": d.metadata.get("source_file"),
-                "policy_type": "REGULATORY",
-                "content": d.page_content.strip(),
-            }
-            for d in docs
-        ]
 
-    def query_sops(self, query: str, k: int = 3) -> list[dict]:
-        docs = self.chroma_store.similarity_search(query, k=k)
-        return [
-            {
-                "source": d.metadata.get("source_file"),
-                "policy_type": "INTERNAL_SOP",
-                "content": d.page_content.strip(),
-            }
-            for d in docs
-        ]
+def retrieve_compliance_context(query: str, k: int = 3) -> Dict[str, List[str]]:
+    """
+    Queries both FAISS (regulatory policies) and ChromaDB (internal SOPs)
+    and returns formatted text chunks for the compliance auditor agent.
+    """
+    embeddings = get_embeddings()
 
-    def retrieve_combined_context(self, query: str, k_per_store: int = 2) -> dict:
-        return {
-            "regulatory_citations": self.query_regulations(query, k=k_per_store),
-            "internal_sop_citations": self.query_sops(query, k=k_per_store),
-        }
+    # 1. Load FAISS regulatory index
+    faiss_store = FAISS.load_local(
+        FAISS_REGULATORY_PATH,
+        embeddings,
+        allow_dangerous_deserialization=True,
+    )
+    reg_docs = faiss_store.similarity_search(query, k=k)
+    regulatory_chunks = [
+        f"\n{doc.page_content}"
+        for doc in reg_docs
+    ]
+
+    # 2. Load ChromaDB internal SOP store
+    chroma_store = Chroma(
+        persist_directory=CHROMA_SOP_PATH,
+        embedding_function=embeddings,
+    )
+    sop_docs = chroma_store.similarity_search(query, k=k)
+    sop_chunks = [
+        f"\n{doc.page_content}"
+        for doc in sop_docs
+    ]
+
+    return {
+        "regulatory_docs": regulatory_chunks,
+        "sop_docs": sop_chunks,
+    }
 
 
 if __name__ == "__main__":
-    retriever = AMLPolicyRetriever()
-    sample_query = "Structuring transfers between 8800 and 9999 to Cayman Islands KY"
-    results = retriever.retrieve_combined_context(sample_query, k_per_store=2)
+    sample_query = "Multiple cash deposits just under $10,000 followed by an offshore wire transfer."
+    results = retrieve_compliance_context(sample_query, k=2)
 
-    print("=== Regulatory Matches (FAISS) ===")
-    for item in results["regulatory_citations"]:
-        print(f"[{item['source']}] {item['content'][:160]}...\n")
+    print("--- FAISS REGULATORY MATCHES ---")
+    for chunk in results["regulatory_docs"]:
+        print(chunk, "\n")
 
-    print("=== Internal SOP Matches (ChromaDB) ===")
-    for item in results["internal_sop_citations"]:
-        print(f"[{item['source']}] {item['content'][:160]}...\n")
+    print("--- CHROMA INTERNAL SOP MATCHES ---")
+    for chunk in results["sop_docs"]:
+        print(chunk, "\n")
