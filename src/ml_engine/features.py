@@ -8,7 +8,7 @@ def build_features(transactions_df: pd.DataFrame, accounts_df: pd.DataFrame) -> 
     df = transactions_df.copy()
     acc = accounts_df.copy()
 
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="mixed")
     df = df.sort_values(["account_id", "timestamp", "tx_id"]).reset_index(drop=True)
 
     # Merge account metadata

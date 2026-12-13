@@ -1,14 +1,18 @@
+import os
 import uuid
 from typing import List, Literal, Optional, TypedDict
 
+from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_ollama import ChatOllama
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from src.rag.retrievers import retrieve_compliance_context
+
+load_dotenv()
 
 
 # 1. Structured Output Schema for the Compliance Auditor
@@ -43,11 +47,10 @@ class AMLWorkflowState(TypedDict):
     status: str
 
 
-# 3. Initialize Local Ollama LLM (qwen2.5:7b-instruct)
-llm = ChatOllama(
-    model="qwen2.5:7b-instruct",
+# 3. Initialize Gemini API LLM
+llm = ChatGoogleGenerativeAI(
+    model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
     temperature=0.0,  # Deterministic output for regulatory consistency
-    base_url="http://localhost:11434",
 )
 structured_auditor_llm = llm.with_structured_output(ComplianceAssessment)
 
@@ -64,7 +67,7 @@ def policy_retrieval_node(state: AMLWorkflowState) -> dict:
 
 
 def compliance_auditor_node(state: AMLWorkflowState) -> dict:
-    """Evaluates the transaction against retrieved policies using qwen2.5:7b-instruct."""
+    """Evaluates the transaction against retrieved policies using Gemini."""
     prompt = ChatPromptTemplate.from_messages(
         [
             (
@@ -159,7 +162,7 @@ if __name__ == "__main__":
         "status": "NEW",
     }
 
-    print("Running AML compliance workflow with Ollama (qwen2.5:7b-instruct)...")
+    print("Running AML compliance workflow with Gemini API...")
     for event in aml_graph.stream(initial_state, config=thread_config):
         for node_name, output in event.items():
             if node_name == "__interrupt__":
@@ -168,10 +171,10 @@ if __name__ == "__main__":
             print(f"\n[{node_name}] -> status: {output.get('status')}")
             if "assessment" in output:
                 print("Assessment:", output["assessment"])
-                
-        # Simulate human-in-the-loop approval
-        final_state = aml_graph.invoke(
-            Command(resume={"decision": "APPROVED", "notes": "Verified structuring pattern; SAR approved."}),
-            config=thread_config,
-        )
-        print("\nFinal status after resume:", final_state["status"])
+
+    # Simulate human-in-the-loop approval (moved outside the stream loop so it resumes once)
+    final_state = aml_graph.invoke(
+        Command(resume={"decision": "APPROVED", "notes": "Verified structuring pattern; SAR approved."}),
+        config=thread_config,
+    )
+    print("\nFinal status after resume:", final_state["status"])
